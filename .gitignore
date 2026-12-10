@@ -1,0 +1,10 @@
+# Hasil build — dibuat ulang oleh build.sh
+build/
+dist/
+.buildfix/
+
+# File sistem macOS
+.DS_Store
+
+# File uji lokal
+sample.pdf
