@@ -6,6 +6,7 @@ import AppKit
 import ApplicationServices
 import Translation
 import ServiceManagement
+import NaturalLanguage
 
 // MARK: - App
 
@@ -21,8 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.shared = self
         model = TranslatorModel.shared
-        model.installStatusBar()
-        BackgroundCursor.enable()   // dibuat setelah app selesai launching, bukan saat menu SwiftUI dibangun
+        model.installStatusBar()   // dibuat setelah app selesai launching, bukan saat menu SwiftUI dibangun
+        BackgroundCursor.enable()
         // Jendela utama dibuat manual (bukan SwiftUI Window) supaya tombol tutup bisa diubah jadi "sembunyikan".
         // Jendela ini juga yang menjalankan mesin terjemahan, jadi tidak pernah benar-benar ditutup.
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 420),
@@ -148,9 +149,125 @@ final class TranslatorModel: ObservableObject {
     }
     func resetPopupSize() { popupWidth = 440; popupHeight = 0 }
 
+    // MARK: Anotasi (opsional)
+    @Published var annotationTools: Bool = UserDefaults.standard.bool(forKey: "annotationTools") {
+        didSet {
+            UserDefaults.standard.set(annotationTools, forKey: "annotationTools")
+            if !annotationTools { endComment() }
+        }
+    }
+    @Published var isCommenting = false
+    @Published var commentDraft = ""
+    @Published var annotationStatus = ""
+
+    func annotate(_ action: PreviewAnnotator.Action) {
+        let ok = PreviewAnnotator.perform(action)
+        let name: String
+        switch action {
+        case .highlight: name = tr("Di-highlight", "Highlighted")
+        case .underline: name = tr("Digarisbawahi", "Underlined")
+        case .strikethrough: name = tr("Dicoret", "Struck through")
+        case .note: name = tr("Catatan dibuat", "Note added")
+        case .bookmark: name = tr("Bookmark diubah", "Bookmark toggled")
+        case .showBookmarks: name = tr("Daftar bookmark dibuka", "Bookmarks opened")
+        case .showNotes: name = tr("Daftar catatan dibuka", "Notes list opened")
+        }
+        flashAnnotation(ok ? "✓ " + name
+                           : tr("Gagal — pastikan teks masih terpilih di Preview", "Failed — make sure the text is still selected in Preview"))
+    }
+
+    // MARK: Status bookmark per halaman (dicatat Gumpunk sendiri, karena Preview tidak membagikannya)
+    @Published var pageBookmarked = false
+    private var bookmarkKeys = Set(UserDefaults.standard.stringArray(forKey: "bookmarkedPages") ?? [])
+    private var bookmarkTimer: Timer?
+
+    private func currentBookmarkKey() -> String? {
+        PreviewAnnotator.currentPage().map { "\($0.doc)#\($0.page)" }
+    }
+
+    func refreshBookmarkState() {
+        guard annotationTools else { return }
+        let now = currentBookmarkKey().map { bookmarkKeys.contains($0) } ?? false
+        if now != pageBookmarked { pageBookmarked = now }
+    }
+
+    /// Cek ulang tiap detik selama popup/jendela terlihat (halaman bisa berganti saat scroll).
+    func startBookmarkWatch() {
+        guard bookmarkTimer == nil else { return }
+        bookmarkTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let visible = (self.popup?.isVisible ?? false) || (AppDelegate.shared?.isMainWindowVisible ?? false)
+                if visible { self.refreshBookmarkState() }
+            }
+        }
+    }
+
+    /// Tambah / hapus bookmark halaman ini. ⌘D di Preview menambah atau menghapus bookmark halaman aktif.
+    func toggleBookmark(forceAdd: Bool = false) {
+        guard let key = currentBookmarkKey() else {
+            flashAnnotation(tr("Tidak bisa membaca halaman Preview", "Couldn't read the Preview page"))
+            return
+        }
+        let wasMarked = bookmarkKeys.contains(key)
+        if forceAdd && wasMarked { return }
+        guard PreviewAnnotator.perform(.bookmark) else {
+            flashAnnotation(tr("Gagal mengubah bookmark", "Couldn't change the bookmark"))
+            return
+        }
+        if wasMarked { bookmarkKeys.remove(key) } else { bookmarkKeys.insert(key) }
+        UserDefaults.standard.set(Array(bookmarkKeys), forKey: "bookmarkedPages")
+        pageBookmarked = !wasMarked
+        if !forceAdd {
+            flashAnnotation("✓ " + (wasMarked ? tr("Bookmark dihapus", "Bookmark removed")
+                                              : tr("Halaman di-bookmark", "Page bookmarked")))
+        }
+    }
+
+    /// Saat menulis catatan sendiri: sekalian bookmark halamannya (diingat antar sesi).
+    @Published var bookmarkWithNote: Bool = UserDefaults.standard.bool(forKey: "bookmarkWithNote") {
+        didSet { UserDefaults.standard.set(bookmarkWithNote, forKey: "bookmarkWithNote") }
+    }
+
+    func addNote(_ text: String, bookmark: Bool = false) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        endComment()
+        PreviewAnnotator.addNote(t) { [weak self] ok in
+            var marked = false
+            if ok && bookmark, let self {
+                self.toggleBookmark(forceAdd: true)   // tidak pernah menghapus bookmark yang sudah ada
+                marked = self.pageBookmarked
+            }
+            self?.flashAnnotation(!ok ? tr("Gagal membuat catatan di Preview", "Couldn't add the note in Preview")
+                                  : marked ? "✓ " + tr("Catatan + bookmark ditambahkan", "Note + bookmark added")
+                                  : "✓ " + tr("Catatan ditambahkan", "Note added"))
+        }
+    }
+
+    func startComment() {
+        commentDraft = ""
+        isCommenting = true
+        popup?.setKeyboardEnabled(true)
+    }
+
+    func endComment() {
+        guard isCommenting else { return }
+        isCommenting = false
+        popup?.setKeyboardEnabled(false)
+    }
+
+    private func flashAnnotation(_ msg: String) {
+        annotationStatus = msg
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            if self?.annotationStatus == msg { self?.annotationStatus = "" }
+        }
+    }
+
     var popupController: PopupController? { popup }
 
     func installStatusBar() {
+        startBookmarkWatch()
         if statusBar == nil { statusBar = StatusBarController(model: self) }
     }
 
@@ -197,6 +314,7 @@ final class TranslatorModel: ObservableObject {
         guard enabled else { return }
         let text = Self.clean(raw)
         guard !text.isEmpty else { return }
+        refreshBookmarkState()
         if popupMode {
             popup?.show(near: point)
         } else if AppDelegate.shared?.isMainWindowVisible == false {
@@ -215,9 +333,18 @@ final class TranslatorModel: ObservableObject {
         trigger()
     }
 
+    /// Bahasa sumber yang dipakai sesi terjemahan saat ini (nil = deteksi otomatis Apple).
+    private var activeSource: String?
+
     private func trigger() {
-        if config == nil {
-            config = makeConfig()
+        // Deteksi otomatis Apple sering gagal untuk teks sangat pendek (satu kata).
+        // Untuk teks pendek, tebak bahasanya sendiri lalu pakai sesi dengan bahasa sumber eksplisit.
+        let text = pending ?? original
+        let src: String? = sourceCode != "auto" ? sourceCode
+            : (Self.isShort(text) ? guessSource(text) : nil)
+        if config == nil || src != activeSource {
+            activeSource = src
+            config = makeConfig(source: src)
         } else {
             config?.invalidate()
         }
@@ -225,12 +352,41 @@ final class TranslatorModel: ObservableObject {
 
     private func rebuildConfig() {
         if !original.isEmpty { pending = original }
-        config = makeConfig()
+        activeSource = sourceCode == "auto" ? nil : sourceCode
+        config = nil
+        trigger()
     }
 
-    private func makeConfig() -> TranslationSession.Configuration {
-        let src: Locale.Language? = sourceCode == "auto" ? nil : Locale.Language(identifier: sourceCode)
-        return TranslationSession.Configuration(source: src, target: Locale.Language(identifier: targetCode))
+    private func makeConfig(source: String?) -> TranslationSession.Configuration {
+        TranslationSession.Configuration(source: source.map { Locale.Language(identifier: $0) },
+                                         target: Locale.Language(identifier: targetCode))
+    }
+
+    static func isShort(_ text: String) -> Bool {
+        text.split(whereSeparator: { $0.isWhitespace }).count <= 4 || text.count < 30
+    }
+
+    /// Tebak bahasa teks pendek dengan NaturalLanguage, dibatasi ke bahasa yang didukung
+    /// dan bukan bahasa tujuan (yang di-highlight biasanya bahasa asing).
+    private func guessSource(_ text: String) -> String {
+        let fallback = targetCode == "en" ? "id" : "en"
+        let toNL: (String) -> String = { $0 == "pt-BR" ? "pt" : $0 }
+        let candidates = languages.map(\.code).filter { $0 != targetCode }
+        let rec = NLLanguageRecognizer()
+        rec.languageConstraints = candidates.map { NLLanguage(rawValue: toNL($0)) }
+        // Prior: dokumen PDF paling sering berbahasa Inggris, jadi beri bobot lebih ke English.
+        var hints: [NLLanguage: Double] = [:]
+        for c in candidates { hints[NLLanguage(rawValue: toNL(c))] = 0.3 / Double(candidates.count) }
+        if candidates.contains("en") { hints[.english] = 0.5 }
+        if candidates.contains("id") { hints[.indonesian] = 0.2 }
+        rec.languageHints = hints
+        rec.processString(text)
+        guard let best = rec.languageHypotheses(withMaximum: 1).max(by: { $0.value < $1.value }) else {
+            return fallback
+        }
+        let code = best.key.rawValue == "pt" ? "pt-BR" : best.key.rawValue
+        Self.log("guess source '\(text.prefix(30))' → \(code) (\(best.value))")
+        return candidates.contains(code) ? code : fallback
     }
 
     func run(_ session: TranslationSession) async {
@@ -290,6 +446,7 @@ struct TranslatorCommands: Commands {
         CommandMenu(tr("Penerjemah", "Translator")) {
             Toggle(tr("Aktif", "Enabled"), isOn: $model.enabled)
                 .keyboardShortcut("e", modifiers: [.command, .shift])
+            Toggle(tr("Alat anotasi", "Annotation tools"), isOn: $model.annotationTools)
             Divider()
             Picker(tr("Tampilkan", "Show as"), selection: $model.popupMode) {
                 Text("Popup").tag(true)
@@ -303,6 +460,143 @@ struct TranslatorCommands: Commands {
                 .keyboardShortcut("+", modifiers: .command)
             Button(tr("Perkecil huruf", "Smaller text")) { model.bumpFont(-1) }
                 .keyboardShortcut("-", modifiers: .command)
+        }
+    }
+}
+
+// MARK: - Anotasi di Preview (memanggil perintah menu Preview lewat Accessibility)
+
+enum PreviewAnnotator {
+    static var app: NSRunningApplication? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Preview").first
+    }
+
+    private static func attr(_ el: AXUIElement, _ name: String) -> CFTypeRef? {
+        var v: CFTypeRef?
+        return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+    }
+
+    private static func children(_ el: AXUIElement) -> [AXUIElement] {
+        (attr(el, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+    }
+
+    /// Semua item menu Preview (termasuk submenu) beserta judul, karakter shortcut, dan modifier-nya.
+    static func allMenuItems() -> [(el: AXUIElement, title: String, char: String, mods: Int, path: String)] {
+        guard let pid = app?.processIdentifier else { return [] }
+        let axApp = AXUIElementCreateApplication(pid)
+        guard let bar = attr(axApp, kAXMenuBarAttribute) else { return [] }
+        var out: [(AXUIElement, String, String, Int, String)] = []
+        func walk(_ el: AXUIElement, _ path: String, depth: Int) {
+            guard depth < 6 else { return }
+            for c in children(el) {
+                let role = attr(c, kAXRoleAttribute) as? String ?? ""
+                let title = attr(c, kAXTitleAttribute) as? String ?? ""
+                if role == kAXMenuItemRole as String {
+                    let ch = attr(c, kAXMenuItemCmdCharAttribute) as? String ?? ""
+                    let mods = (attr(c, kAXMenuItemCmdModifiersAttribute) as? NSNumber)?.intValue ?? 0
+                    out.append((c, title, ch, mods, path))
+                }
+                walk(c, title.isEmpty ? path : path + " > " + title, depth: depth + 1)
+            }
+        }
+        walk(bar as! AXUIElement, "", depth: 0)
+        return out
+    }
+
+    /// Dokumen & nomor halaman yang sedang dibuka di jendela utama Preview.
+    /// Judul jendela berbentuk "nama.pdf – Page 8 of 77" (teks "Page" mengikuti bahasa Preview),
+    /// jadi diambil angka pertama setelah tanda " – " terakhir.
+    static func currentPage() -> (doc: String, page: Int)? {
+        guard let pid = app?.processIdentifier else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        guard let w = attr(axApp, kAXMainWindowAttribute) ?? attr(axApp, kAXFocusedWindowAttribute) else { return nil }
+        let win = w as! AXUIElement
+        guard let title = attr(win, kAXTitleAttribute) as? String,
+              let dash = title.range(of: " – ", options: .backwards) else { return nil }
+        let tail = title[dash.upperBound...]
+        guard let numRange = tail.range(of: "[0-9]+", options: .regularExpression),
+              let page = Int(tail[numRange]) else { return nil }
+        let doc = (attr(win, kAXDocumentAttribute) as? String) ?? String(title[..<dash.lowerBound])
+        return (doc, page)
+    }
+
+    /// Judul item menu yang terakhir ditekan (mis. "Add Bookmark" / "Remove Bookmark", sesuai bahasa Preview).
+    static var lastTitle = ""
+
+    enum Action { case highlight, underline, strikethrough, note, bookmark, showBookmarks, showNotes }
+
+    /// Cari item menu berdasarkan shortcut (tidak tergantung bahasa tampilan Preview):
+    /// Underline = ⌃⌘U, Strikethrough = ⌃⌘S, Note = ⌃⌘N (submenu Tools > Annotate),
+    /// Highlight = item tepat sebelum Underline di submenu yang sama.
+    static func item(for action: Action) -> AXUIElement? {
+        let items = allMenuItems()
+        let ctrlCmd = 4, cmd = 0, optCmd = 2
+        // Shortcut bawaan Preview: Add Bookmark ⌘D, sidebar Bookmarks ⌥⌘5, Highlights and Notes ⌥⌘4.
+        switch action {
+        case .bookmark: return items.first { $0.char.uppercased() == "D" && $0.mods == cmd }?.el
+        case .showBookmarks: return items.first { $0.char == "5" && $0.mods == optCmd }?.el
+        case .showNotes: return items.first { $0.char == "4" && $0.mods == optCmd }?.el
+        default: break
+        }
+        guard let u = items.firstIndex(where: { $0.char.uppercased() == "U" && $0.mods == ctrlCmd }) else { return nil }
+        let annotatePath = items[u].path
+        switch action {
+        case .underline:
+            return items[u].el
+        case .highlight:
+            return u > 0 && items[u - 1].path == annotatePath ? items[u - 1].el : nil
+        case .strikethrough:
+            return items.first { $0.path == annotatePath && $0.char.uppercased() == "S" && $0.mods == ctrlCmd }?.el
+        case .note:
+            return items.first { $0.path == annotatePath && $0.char.uppercased() == "N" && $0.mods == ctrlCmd }?.el
+        default:
+            return nil
+        }
+    }
+
+    /// Jalankan perintah anotasi Preview pada teks yang sedang terpilih.
+    @discardableResult
+    static func perform(_ action: Action) -> Bool {
+        guard let app else { return false }
+        app.activate()
+        guard let el = item(for: action) else {
+            TranslatorModel.log("annotate: menu item not found for \(action)")
+            return false
+        }
+        lastTitle = attr(el, kAXTitleAttribute) as? String ?? ""
+        let ok = AXUIElementPerformAction(el, kAXPressAction as CFString) == .success
+        TranslatorModel.log("annotate \(action) '\(lastTitle)' ok=\(ok)")
+        return ok
+    }
+
+    /// Buat Note di Preview lalu isi teksnya (lewat clipboard; isi clipboard dikembalikan setelahnya).
+    static func addNote(_ text: String, completion: @escaping (Bool) -> Void) {
+        guard let pid = app?.processIdentifier, perform(.note) else { completion(false); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            let pb = NSPasteboard.general
+            let saved: [[NSPasteboard.PasteboardType: Data]] = (pb.pasteboardItems ?? []).map { item in
+                var d: [NSPasteboard.PasteboardType: Data] = [:]
+                for t in item.types { if let data = item.data(forType: t) { d[t] = data } }
+                return d
+            }
+            pb.clearContents()
+            pb.setString(text, forType: .string)
+            let src = CGEventSource(stateID: .combinedSessionState)
+            for down in [true, false] {
+                let e = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: down)   // 9 = 'v'
+                e?.flags = .maskCommand
+                e?.postToPid(pid)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                pb.clearContents()
+                let items: [NSPasteboardItem] = saved.map { dict in
+                    let it = NSPasteboardItem()
+                    for (t, data) in dict { it.setData(data, forType: t) }
+                    return it
+                }
+                if !items.isEmpty { pb.writeObjects(items) }
+                completion(true)
+            }
         }
     }
 }
@@ -343,6 +637,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         add(tr("Aktif", "Enabled"), #selector(toggleEnabled)).state = model.enabled ? .on : .off
         add(tr("Tampilkan sebagai popup", "Show as popup"), #selector(setPopup)).state = model.popupMode ? .on : .off
         add(tr("Tampilkan di jendela", "Show in window"), #selector(setWindow)).state = model.popupMode ? .off : .on
+        add(tr("Alat anotasi (highlight & catatan)", "Annotation tools (highlight & notes)"), #selector(toggleAnnotation)).state =
+            model.annotationTools ? .on : .off
         menu.addItem(.separator())
         let target = NSMenuItem(title: tr("Bahasa tujuan", "Translate to"), action: nil, keyEquivalent: "")
         let sub = NSMenu()
@@ -395,6 +691,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
     }
     @objc private func toggleEnabled() { model?.enabled.toggle() }
+    @objc private func toggleAnnotation() { model?.annotationTools.toggle() }
     @objc private func setPopup() { model?.popupMode = true }
     @objc private func setWindow() { model?.popupMode = false; openMain() }
     @objc private func setTarget(_ sender: NSMenuItem) {
@@ -410,7 +707,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
 /// Panel yang tidak mencuri fokus dari Preview, tapi tombolnya tetap bisa diklik.
 final class FloatingPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    var allowsKeyboard = false            // true hanya saat menulis catatan di popup
+    override var canBecomeKey: Bool { allowsKeyboard }
     override var canBecomeMain: Bool { false }
 }
 
@@ -465,7 +763,17 @@ final class PopupController {
         panel.orderFrontRegardless()
     }
 
-    func hide() { panel.orderOut(nil) }
+    var isVisible: Bool { panel.isVisible }
+
+    func hide() {
+        panel.orderOut(nil)
+        if panel.allowsKeyboard { model?.endComment() }
+    }
+
+    func setKeyboardEnabled(_ on: Bool) {
+        panel.allowsKeyboard = on
+        if on { if panel.isVisible { panel.makeKey() } } else if panel.isKeyWindow { panel.resignKey() }
+    }
 
     /// Ubah ukuran sambil mempertahankan posisi sudut kiri-atas (supaya popup tidak "loncat").
     func relayout() {
@@ -557,6 +865,10 @@ struct PopupView: View {
                 }
                 .frame(height: fixed ? nil : autoTextHeight(width: width))
                 .frame(maxHeight: fixed ? .infinity : nil)
+            }
+
+            if model.annotationTools {
+                AnnotationBar(compact: true)
             }
         }
         .padding(.horizontal, 20)
@@ -709,6 +1021,106 @@ final class ResizeGripView: NSView {
     }
 }
 
+/// Baris tombol anotasi: Highlight, Garis bawah, Coret, Catatan berisi terjemahan, Catatan sendiri.
+struct AnnotationBar: View {
+    @EnvironmentObject var model: TranslatorModel
+    var compact: Bool
+    @FocusState private var focused: Bool
+    @State private var hoverInfo = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            if model.isCommenting {
+                HStack(spacing: 6) {
+                    TextField(tr("Tulis catatan, lalu Enter…", "Write a note, then press Enter…"), text: $model.commentDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($focused)
+                        .onSubmit { model.addNote(model.commentDraft, bookmark: model.bookmarkWithNote) }
+                        .onExitCommand { model.endComment() }
+                        .onAppear { focused = true }
+                    Toggle(isOn: $model.bookmarkWithNote) { Image(systemName: "bookmark") }
+                        .toggleStyle(.button)
+                        .help(tr("Sekalian bookmark halaman ini", "Also bookmark this page"))
+                    Button(tr("Simpan", "Save")) { model.addNote(model.commentDraft, bookmark: model.bookmarkWithNote) }
+                        .disabled(model.commentDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button { model.endComment() } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary)
+                }
+                .controlSize(.small)
+            } else {
+                HStack(spacing: 9) {
+                    tool("highlighter", tr("Highlight", "Highlight"),
+                         tr("Warnai teks yang terpilih di Preview", "Highlight the selected text in Preview")) { model.annotate(.highlight) }
+                    tool("underline", tr("Garis bawah", "Underline"),
+                         tr("Garis bawahi teks yang terpilih", "Underline the selected text")) { model.annotate(.underline) }
+                    tool("strikethrough", tr("Coret", "Strike through"),
+                         tr("Coret teks yang terpilih", "Strike through the selected text")) { model.annotate(.strikethrough) }
+                    Divider().frame(height: 14)
+                    tool("note.text.badge.plus", tr("Catatan terjemahan", "Translation note"),
+                         tr("Tempel hasil terjemahan ini sebagai Note di Preview", "Add this translation as a Note in Preview")) {
+                        model.addNote(model.translated)
+                    }
+                    .disabled(model.translated.isEmpty)
+                    tool("text.bubble", tr("Catatan sendiri", "Your own note"),
+                         tr("Ketik komentarmu sendiri, lalu tempel sebagai Note (bisa sekalian bookmark)", "Type your own comment and add it as a Note (optionally bookmark the page)")) { model.startComment() }
+                    Divider().frame(height: 14)
+                    tool(model.pageBookmarked ? "bookmark.fill" : "bookmark",
+                         model.pageBookmarked ? tr("Hapus bookmark", "Remove bookmark") : tr("Bookmark", "Bookmark"),
+                         model.pageBookmarked ? tr("Halaman ini sudah di-bookmark — klik untuk menghapus", "This page is bookmarked — click to remove")
+                                              : tr("Bookmark halaman yang sedang dibuka di Preview", "Bookmark the current page in Preview")) {
+                        model.toggleBookmark()
+                    }
+                    tool("list.bullet.rectangle", tr("Daftar catatan", "Notes list"),
+                         tr("Buka sidebar Highlights & Notes di Preview — klik untuk lompat", "Open Preview's Highlights & Notes sidebar — click to jump")) { model.annotate(.showNotes) }
+                    tool("books.vertical", tr("Daftar bookmark", "Bookmarks list"),
+                         tr("Buka sidebar Bookmarks di Preview", "Open Preview's Bookmarks sidebar")) { model.annotate(.showBookmarks) }
+                    Spacer(minLength: 0)
+                }
+                // Baris keterangan selalu ada (tinggi tetap 1 baris) supaya popup tidak naik-turun saat hover.
+                let info = !model.annotationStatus.isEmpty ? model.annotationStatus : hoverInfo
+                Text(info.isEmpty ? " " : info)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    /// Tombol ikon + keterangan saat dihover. Tooltip bawaan (.help) tidak muncul karena Gumpunk
+    /// berjalan di latar belakang, jadi keterangannya ditampilkan sendiri di bawah baris tombol.
+    private func tool(_ icon: String, _ name: String, _ detail: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: compact ? 13 : 14)) }
+            .buttonStyle(.borderless)
+            .help(name)
+            .background(HoverReporter { inside in
+                let text = "\(name) — \(detail)"
+                if inside { hoverInfo = text } else if hoverInfo == text { hoverInfo = "" }
+            })
+    }
+}
+
+/// Melaporkan mouse masuk/keluar walaupun app tidak aktif (tracking area .activeAlways).
+struct HoverReporter: NSViewRepresentable {
+    var onChange: (Bool) -> Void
+    func makeNSView(context: Context) -> HoverView { let v = HoverView(); v.onChange = onChange; return v }
+    func updateNSView(_ v: HoverView, context: Context) { v.onChange = onChange }
+
+    final class HoverView: NSView {
+        var onChange: ((Bool) -> Void)?
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: .zero,
+                                           options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                           owner: self, userInfo: nil))
+        }
+        override func mouseEntered(with event: NSEvent) { onChange?(true) }
+        override func mouseExited(with event: NSEvent) { onChange?(false) }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }   // klik tetap ke tombol
+    }
+}
+
 // MARK: - Penangkap seleksi di Preview
 
 final class SelectionWatcher {
@@ -854,6 +1266,8 @@ struct ContentView: View {
 
             HStack {
                 Toggle(tr("Aktif", "Enabled"), isOn: $model.enabled).toggleStyle(.switch).controlSize(.small)
+                Toggle(tr("Anotasi", "Annotate"), isOn: $model.annotationTools).toggleStyle(.switch).controlSize(.small)
+                    .help(tr("Tampilkan tombol highlight & catatan", "Show highlight & note buttons"))
                 Spacer()
                 Picker("", selection: $model.uiLanguage) {
                     Text("ID").tag("id")
@@ -881,6 +1295,10 @@ struct ContentView: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .textBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
             .frame(maxHeight: .infinity)
+
+            if model.annotationTools && !model.popupMode {
+                AnnotationBar(compact: false)
+            }
 
             DisclosureGroup(tr("Teks asli", "Original text"), isExpanded: $showOriginal) {
                 ScrollView {
