@@ -26,6 +26,8 @@ Gumpunk adalah app kecil untuk macOS yang menerjemahkan teks **begitu kamu highl
 - **Offline dan privat**: memakai mesin terjemahan bawaan Apple (Translation framework). Teks kamu tidak pernah dikirim ke internet.
 - Merapikan teks PDF: menyambung baris yang terpotong dan kata yang terpenggal tanda hubung.
 - Ukuran huruf bisa diatur, ada ikon di menu bar, bisa dibuka otomatis saat login.
+- **Alat anotasi (opsional)**: langsung dari popup kamu bisa highlight, garis bawah, coret, menempel terjemahan sebagai Note, menulis catatan sendiri, dan bookmark halaman. Semua memakai fitur anotasi bawaan Preview.
+- Satu kata pun bisa diterjemahkan: untuk teks pendek, Gumpunk menebak bahasanya sendiri.
 - Tampilan app dalam **Bahasa Indonesia atau English**.
 - 15 bahasa terjemahan, termasuk Indonesia, Inggris, Jepang, Mandarin, Korea, Arab, Jerman, dan Prancis.
 
@@ -46,13 +48,14 @@ Gumpunk adalah app kecil untuk macOS yang menerjemahkan teks **begitu kamu highl
 5. Saat pertama menerjemahkan, macOS akan meminta kamu mengunduh paket bahasa (cukup sekali).
 
 ### Kenapa butuh izin Accessibility?
-Hanya untuk **membaca teks yang kamu highlight di Preview**. Gumpunk tidak merekam ketikan, tidak menyimpan isi dokumen, dan tidak terhubung ke internet. Kalau Preview tidak menyediakan teks terpilih secara langsung, Gumpunk menyalinnya sebentar (⌘C) lalu langsung mengembalikan isi clipboard kamu seperti semula.
+Untuk **membaca teks yang kamu highlight di Preview**, dan (kalau alat anotasi dinyalakan) untuk menekan perintah menu anotasi Preview atas nama kamu. Gumpunk tidak merekam ketikan, tidak menyimpan isi dokumen, dan tidak terhubung ke internet. Kalau Preview tidak menyediakan teks terpilih secara langsung, Gumpunk menyalinnya sebentar (⌘C) lalu langsung mengembalikan isi clipboard kamu seperti semula.
 
 ### Cara pakai
 - Buka PDF di Preview, lalu highlight sebuah paragraf.
 - Ikon Gumpunk di menu bar (kanan atas) berisi: Aktif/Nonaktif, mode Popup/Jendela, bahasa tujuan, bahasa aplikasi, buka saat login, dan Keluar.
 - Menutup jendela Gumpunk (tombol merah atau ⌘W) hanya menyembunyikannya. App tetap aktif sampai kamu memilih **Keluar** atau menekan ⌘Q.
 - Popup: tarik pojok kanan bawah untuk resize, double-click pojok itu untuk kembali ke ukuran otomatis, dan tarik bagian judul untuk menggeser.
+- **Alat anotasi**: nyalakan lewat tombol *Anotasi* di jendela utama atau menu bar. Arahkan kursor ke tiap tombol untuk melihat keterangannya. Ikon bookmark terisi kalau halaman itu sudah di-bookmark lewat Gumpunk; klik lagi untuk menghapus. Daftar catatan dan bookmark bisa dibuka dari popup.
 
 ### Build sendiri
 Cukup **Command Line Tools** (`xcode-select --install`), tidak perlu Xcode.
@@ -84,6 +87,8 @@ Gumpunk is a small macOS app that translates text **as soon as you highlight it*
 - **Offline and private**: uses Apple's built-in on-device Translation framework. Your text never leaves your Mac.
 - Cleans up PDF text: joins broken lines and rejoins hyphenated words.
 - Adjustable text size, a menu bar icon, and an option to open at login.
+- **Annotation tools (optional)**: highlight, underline, strike through, add the translation as a Note, write your own note, and bookmark the page, right from the popup. Everything uses Preview's own annotation features.
+- Even a single word translates: for short text, Gumpunk guesses the language itself.
 - Interface in **English or Bahasa Indonesia**.
 - 15 translation languages, including English, Indonesian, Japanese, Chinese, Korean, Arabic, German, and French.
 
@@ -104,13 +109,14 @@ Gumpunk is a small macOS app that translates text **as soon as you highlight it*
 5. The first time you translate, macOS asks you to download the language pack (only once).
 
 ### Why Accessibility?
-Only to **read the text you highlight in Preview**. Gumpunk does not log keystrokes, store documents, or connect to the internet. If Preview doesn't expose the selection directly, Gumpunk briefly copies it (⌘C) and then restores your clipboard exactly as it was.
+To **read the text you highlight in Preview**, and (when annotation tools are on) to press Preview's annotation menu commands for you. Gumpunk does not log keystrokes, store documents, or connect to the internet. If Preview doesn't expose the selection directly, Gumpunk briefly copies it (⌘C) and then restores your clipboard exactly as it was.
 
 ### Usage
 - Open a PDF in Preview and highlight a paragraph.
 - The menu bar icon (top right) has: Enabled, Popup/Window mode, target language, app language, open at login, and Quit.
 - Closing the window (red button or ⌘W) only hides it. Gumpunk keeps running until you choose **Quit** or press ⌘Q.
 - In the popup, drag the bottom-right corner to resize, double-click that corner for automatic size, and drag the title area to move it.
+- **Annotation tools**: turn them on with the *Annotate* switch in the main window or the menu bar. Hover a button to see what it does. The bookmark icon is filled when the page was bookmarked through Gumpunk; click again to remove it. The notes and bookmarks lists open from the popup.
 
 ### Build from source
 Only the **Command Line Tools** are needed (`xcode-select --install`), not Xcode.
