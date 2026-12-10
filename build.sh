@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 
 NAME="Gumpunk"
 BUNDLE_ID="app.gumpunk"
-VERSION="1.0.0"
+VERSION="1.0.1"
 APP="build/$NAME.app"
 
 rm -rf "$APP"
