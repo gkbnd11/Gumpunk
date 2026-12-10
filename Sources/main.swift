@@ -418,6 +418,7 @@ final class FloatingPanel: NSPanel {
 final class PopupController {
     private let panel: FloatingPanel
     private let hosting: NSHostingView<AnyView>
+    private let measurer: NSHostingController<AnyView>   // khusus untuk mengukur tinggi otomatis
     private weak var model: TranslatorModel?
     private var cancellable: Any?
     // Status saat sedang di-resize lewat pegangan di pojok kanan bawah.
@@ -430,6 +431,7 @@ final class PopupController {
     init(model: TranslatorModel) {
         self.model = model
         hosting = NSHostingView(rootView: AnyView(PopupView().environmentObject(model)))
+        measurer = NSHostingController(rootView: AnyView(PopupView().environmentObject(model)))
         panel = FloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 440, height: 120),
                               styleMask: [.nonactivatingPanel, .borderless],
                               backing: .buffered, defer: true)
@@ -508,8 +510,12 @@ final class PopupController {
         guard let model else { return NSSize(width: 440, height: 160) }
         let w = CGFloat(model.popupWidth)
         if model.popupHeight > 0 { return NSSize(width: w, height: CGFloat(model.popupHeight)) }
-        hosting.layoutSubtreeIfNeeded()
-        return NSSize(width: w, height: ceil(hosting.fittingSize.height))
+        // Ukur tinggi isi popup secara eksplisit. (hosting.fittingSize tidak bisa dipakai karena
+        // sizingOptions = [] — tanpa itu popup bisa terukur 0 px dan tidak terlihat.)
+        let fitted = measurer.sizeThatFits(in: NSSize(width: w, height: 5000))
+        let h = max(ceil(fitted.height), Self.minSize.height)
+        TranslatorModel.log("popup auto size w=\(w) measured=\(fitted.height) used=\(h)")
+        return NSSize(width: w, height: h)
     }
 
     private func visibleFrame(for p: NSPoint) -> NSRect {
